@@ -73,6 +73,22 @@ def sign_tx(sender, nonce, frames, priv, fee, msg=b''):
     s = keys.PrivateKey(priv).sign_msg_hash(digest)
     sig = bytes([s.v]) + s.r.to_bytes(32, 'big') + s.s.to_bytes(32, 'big')
     return b'\x06' + rlp.encode(body(sender, nonce, frames, sig, fee, signer, msg)), sig
+SECP256K1_VERIFIER = bytes.fromhex("00000000000000000000000000000000000081a1")
+def enc_proof_frame(f, elide):
+    if f[0] != 3 or not elide:
+        return enc_frame(f)
+    return enc_frame(f[:5] + [b''])[:5] + [[bytes(f[5][:64]), be(len(f[5]) - 64)]]
+def proof_body(sender, nonce, frames, fee, elide):
+    gas = sum(f[3][0] + f[3][1] for f in frames) + 100000
+    return [be(CHAIN), [], be(nonce), bytes(sender), [enc_proof_frame(f, elide) for f in frames], [be(fee[1] * gas), be(fee[0])], []]
+def sign_proof_tx(sender, nonce, frames, priv, fee, msg=b'\0' * 32, key=None):
+    signer = keys.PrivateKey(priv).public_key.to_canonical_address()
+    proof = [3, 0, SECP256K1_VERIFIER, [5000, 0], 0, w32(key or signer) + msg + b'\0' * 65]
+    frames = [proof] + list(frames)
+    sig_hash = k256(b'\x06' + rlp.encode(proof_body(sender, nonce, frames, fee, True)))
+    s = keys.PrivateKey(priv).sign_msg_hash(sig_hash if msg == b'\0' * 32 else msg)
+    proof[5] = proof[5][:64] + bytes([s.v]) + s.r.to_bytes(32, 'big') + s.s.to_bytes(32, 'big')
+    return b'\x06' + rlp.encode(proof_body(sender, nonce, frames, fee, False)), sig_hash
 def verify_frame(aid, addr, proof, gas=80000):
     sibs = (list(proof) + [b'\0' * 32] * 2)[:2]
     return [1, 3, b'', [gas, 0], 0, w32(aid) + w32(addr) + sibs[0] + sibs[1]]

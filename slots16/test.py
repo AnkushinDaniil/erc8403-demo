@@ -85,7 +85,7 @@ def start():
     json.dump(d, open(f"{HERE}/out/chainspec.json", "w"))
     subprocess.run(["docker", "rm", "-f", NAME], capture_output=True)
     subprocess.run(["docker", "run", "-d", "--name", NAME, "-p", f"127.0.0.1:{PORT}:8545", "-v", f"{HERE}/out:/bundle",
-                    os.environ.get("NETHERMIND_IMAGE", "nethermind:frames-da586a98"), "--datadir=/data",
+                    os.environ.get("NETHERMIND_IMAGE", "nethermind:frames-35e18491"), "--datadir=/data",
                     "--Init.ChainSpecPath=/bundle/chainspec.json", "--Mining.Enabled=true", f"--KeyStore.TestNodeKey={signer_priv}",
                     "--Init.DiscoveryEnabled=false", "--Sync.NetworkingEnabled=false", "--JsonRpc.Enabled=true",
                     "--JsonRpc.Host=0.0.0.0", "--JsonRpc.Port=8545"], check=True, capture_output=True)
@@ -99,10 +99,10 @@ def start():
     raise SystemExit("node did not start")
 
 
-def send(preds, name, frame2):
-    i = next(j for j, p in enumerate(preds) if p & ((1 << 160) - 1) == signer_int(name))
-    frames = [[1, 3, b"", [200000, 0], 0, check_data(preds, i)], frame2]
-    raw, _ = sign_tx(ACCT, nonce_of(ACCT), frames, bytes.fromhex(DEVICES[name][0]), fees())
+def send(preds, name, frame2, slot_of=None, msg=b"\0" * 32):
+    i = next(j for j, p in enumerate(preds) if p & ((1 << 160) - 1) == signer_int(slot_of or name))
+    frames = [[1, 3, b"", [80000, 0], 0, check_data(preds, i)], frame2]
+    raw, _ = sign_proof_tx(ACCT, nonce_of(ACCT), frames, bytes.fromhex(DEVICES[name][0]), fees(), msg)
     return send_raw(raw)
 
 
@@ -138,13 +138,17 @@ def main():
         bob0 = balance(BOB)
         r = send(cur, SPENDER, sender_frame(BOB, value=10**18))
         check("NO_MANAGE key pays bob", r["ok"] and balance(BOB) == bob0 + 10**18, r.get("error", r["stage"]))
+        r = send(cur, SPENDER, sender_frame(BOB, value=1), msg=k256(b"another message"))
+        check("a claim of the spender over another msg is refused", not r["ok"] and r["stage"] == "mempool", r.get("error", r["stage"]))
+        r = send(cur, MANAGER, sender_frame(BOB, value=1), slot_of=SPENDER)
+        check("slot 10 refuses a claim of the manager key", not r["ok"] and r["stage"] == "mempool", r.get("error", r["stage"]))
         lockout = [0] * 10 + [signer_int(SPENDER) | NO_MANAGE] + [0] * 5
         r = send(cur, SPENDER, sender_frame(ACCT, set_data(lockout)))
         check("NO_MANAGE key cannot call setAuthorities", not r["ok"] and r["stage"] == "mempool", r.get("error", r["stage"]))
         r = send(cur, SPENDER, sender_frame(b"", set_data(lockout)))
         check("NO_MANAGE key cannot reach the account with an empty target", not r["ok"] and r["stage"] == "mempool", r.get("error", r["stage"]))
-        frames = [[1, 3, b"", [200000, 0], 0, check_data(cur, 10)], sender_frame(BOB, value=1), sender_frame(ACCT, set_data(lockout))]
-        raw, _ = sign_tx(ACCT, nonce_of(ACCT), frames, bytes.fromhex(DEVICES[SPENDER][0]), fees())
+        frames = [[1, 3, b"", [80000, 0], 0, check_data(cur, 10)], sender_frame(BOB, value=1), sender_frame(ACCT, set_data(lockout))]
+        raw, _ = sign_proof_tx(ACCT, nonce_of(ACCT), frames, bytes.fromhex(DEVICES[SPENDER][0]), fees())
         r = send_raw(raw)
         check("NO_MANAGE key cannot hide the call behind a transfer", not r["ok"] and r["stage"] == "mempool", r.get("error", r["stage"]))
         check("root unchanged after the refused calls", chain_root(ACCT) == sroot(cur))
