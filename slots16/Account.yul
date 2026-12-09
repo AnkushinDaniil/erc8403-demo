@@ -67,8 +67,9 @@ object "Account" {
           node := keccak256(0, 65)
         }
         if iszero(eq(node, sload(0))) { revert(0, 0) }
-        if verbatim_2i_1o(hex"b4", 0, 2) { revert(0, 0) }
-        if iszero(eq(verbatim_2i_1o(hex"b4", 0, 0), and(pred, 0xffffffffffffffffffffffffffffffffffffffff))) { revert(0, 0) }
+        let signer := and(pred, 0xffffffffffffffffffffffffffffffffffffffff)
+        let sighash := verbatim_1i_1o(hex"b0", 0x08)
+        if iszero(or(verbatim_3i_1o(hex"b4", 0x81a1, signer, sighash), verbatim_3i_1o(hex"b4", 0x81a2, signer, sighash))) { revert(0, 0) }
         if shr(160, pred) {
           let sender := verbatim_1i_1o(hex"b0", 0x02)
           let frames := verbatim_1i_1o(hex"b0", 0x09)

@@ -31,7 +31,7 @@ The accepted theft is on purpose. Tier 1 accepts any root inside its window, so 
 
 The takeover is also on purpose: in this minimal account every key may change the tree. `slots16/` adds `NO_MANAGE`, which stops a spending key from changing the set.
 
-The accounts refuse a signature entry that carries its own `msg`. EIP-8141 resolves the signer of such an entry from a signature over that `msg`, not over the transaction, so without this check a signature the key made for something else would pass. The accounts approve the scope that the frame asks for, not a fixed scope, so a sponsor can pay.
+The accounts that `run.sh` uses are built for the pinned commit, which still has the signature list of EIP-8141 before EIPs#12714. They refuse a signature entry that carries its own `msg`. EIP-8141 resolves the signer of such an entry from a signature over that `msg`, not over the transaction, so without this check a signature the key made for something else would pass. The accounts approve the scope that the frame asks for, not a fixed scope, so a sponsor can pay.
 
 ## Run
 
@@ -62,15 +62,21 @@ The nodes listen on `127.0.0.1:8621` (home chain) and `127.0.0.1:8612` (chain tw
 
 ## SLOTS16 with NO_MANAGE
 
-`slots16/Account.yul` implements the `SLOTS16` scheme of the current ERC text: 16 slots, `validate` with the `NO_MANAGE` frame loop, and `setAuthorities` that refuses a set with no authority that may manage it. `slots16/test.py` starts one node, gives the account a manager key, adds a `NO_MANAGE` key in slot 10, and checks:
+`slots16/Account.yul` implements the `SLOTS16` scheme of the current ERC text: 16 slots, `validate` with the `NO_MANAGE` frame loop, and `setAuthorities` that refuses a set with no authority that may manage it. It follows EIP-8141 after [EIPs#12714](https://github.com/ethereum/EIPs/pull/12714): the transaction has no signature list, a proof frame carries the signature, and `validate` checks it with `HASCLAIM(verifier, signer, TXPARAM(0x08))` for the secp256k1 or the P-256 verifier. `slots16/test.py` starts one node, gives the account a manager key, adds a `NO_MANAGE` key in slot 10, and checks:
 
 - the `NO_MANAGE` key pays bob
+- the node refuses a claim of that key over another `msg`, and a claim of the manager key with the proof for slot 10
 - the node refuses its call to `setAuthorities`, with an explicit or an empty target, alone or after a transfer
 - `setAuthorities` refuses a set with no manager, `2**160` alone, and a word of `2**161`
 - the manager revokes the `NO_MANAGE` key
 - `authorityRoot()` returns the current root and `SLOTS16`, and `setAuthorities` emits `AuthorityStateChanged` with the new root when the root changes, the discovery interface `IERC8403`
 
+This test needs a node with proof frames. Build it from [nethermind#16783](https://github.com/NethermindEth/nethermind/pull/16783), which follows EIP-8141 at [d44d2fd4](https://github.com/ethereum/EIPs/commit/d44d2fd4):
+
 ```
+git -C nethermind fetch origin 35e184911f2cdfc6a9797572432d78e00964427e
+git -C nethermind checkout 35e184911f2cdfc6a9797572432d78e00964427e
+docker build -t nethermind:frames-35e18491 nethermind
 SOLC=/path/to/solc-0.8.36 .venv/bin/python slots16/test.py
 ```
 
