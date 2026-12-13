@@ -7,11 +7,14 @@ sys.path.insert(0, f"{ROOT}/wallet")
 from w import *
 
 NAME = "demo-slots16"
-NO_MANAGE = 1 << 160
+NO_MANAGE = 1
+SECP = 0x81a1
+ROOT_SLOT = bytes.fromhex("5ab3c277557d7353ae8557d3c633a0502b299ef17e1339036ea491cbf586c900")
+EMPTY = (0, 0, 0)
 ACCT = bytes.fromhex("00000000000000000000000000000000cafe1616")
-SEL_VALIDATE = bytes.fromhex("806afe1e")
-SEL_SET = bytes.fromhex("1feb3d6a")
-TOPIC = "0x83cb463cdb16a1f07dec96ec96c4f7a43dbac052f1975785c20893767dfb825a"
+SEL_VALIDATE = bytes.fromhex("82df4962")
+SEL_SET = bytes.fromhex("52ecebbb")
+TOPIC = "0xf93c705544e8fa3d94261a1517ac57bd03e921836fe665f74e5263cd487b9a62"
 CHANGED = "0xb06c6c6d281c73dffabcd158f5eb66251a3124ac551dd9efe8897d6b24f76aae"
 SEL_ROOT = bytes.fromhex("ce74c10b")
 SLOTS16 = bytes.fromhex("d57d8ea8a9c7e0985d8cc400e0b7162f086f57e9b994099a71b0844e7b682b62")
@@ -33,8 +36,12 @@ def runtime():
     return re.findall(r"^[0-9a-f]{20,}$", out, re.M)[-1]
 
 
-def sleaf(i, pred):
-    return k256(b"\x00" + w32(i) + w32(pred)) if pred else b"\0" * 32
+def enc(a):
+    return b"".join(w32(x) for x in a)
+
+
+def sleaf(i, a):
+    return k256(b"\x00" + w32(i) + enc(a)) if a[0] else b"\0" * 32
 
 
 def levels(preds):
@@ -46,16 +53,16 @@ def levels(preds):
 
 
 def sroot(preds):
-    return levels(preds)[-1][0] if any(preds) else b"\0" * 32
+    return levels(preds)[-1][0] if any(a[0] for a in preds) else b"\0" * 32
 
 
 def check_data(preds, i):
     lv = levels(preds)
-    return SEL_VALIDATE + w32(i) + w32(preds[i]) + b"".join(lv[h][(i >> h) ^ 1] for h in range(4))
+    return SEL_VALIDATE + w32(i) + enc(preds[i]) + b"".join(lv[h][(i >> h) ^ 1] for h in range(4))
 
 
 def set_data(preds):
-    return SEL_SET + b"".join(w32(p) for p in preds)
+    return SEL_SET + b"".join(enc(p) for p in preds)
 
 
 def authority_root():
@@ -66,13 +73,21 @@ def signer_int(name):
     return int.from_bytes(addr_of(name), "big")
 
 
+def auth(name, flags=0):
+    return (SECP, signer_int(name), flags)
+
+
+def chain_root16():
+    return bytes.fromhex(rpc("eth_getStorageAt", ["0x" + ACCT.hex(), "0x" + ROOT_SLOT.hex(), "latest"])["result"][2:]).rjust(32, b"\0")
+
+
 def start():
     d = json.load(open(f"{ROOT}/chain/chainspec.json"))
     for k in list(d["accounts"]):
         if "cafe" in k.lower():
             del d["accounts"][k]
-    first = [signer_int(MANAGER)] + [0] * 15
-    d["accounts"]["0x" + ACCT.hex()] = {"balance": hex(100 * 10**18), "code": "0x" + runtime(), "storage": {"0x" + w32(0).hex(): "0x" + sroot(first).hex()}}
+    first = [auth(MANAGER)] + [EMPTY] * 15
+    d["accounts"]["0x" + ACCT.hex()] = {"balance": hex(100 * 10**18), "code": "0x" + runtime(), "storage": {"0x" + ROOT_SLOT.hex(): "0x" + sroot(first).hex()}}
     d["accounts"]["0x" + BOB.hex()] = {"balance": "0x1"}
     d["name"] = "slots16"
     d["engine"] = {"clique": {"params": {"period": 1, "epoch": 30000}}}
@@ -100,7 +115,7 @@ def start():
 
 
 def send(preds, name, frame2, slot_of=None, msg=b"\0" * 32):
-    i = next(j for j, p in enumerate(preds) if p & ((1 << 160) - 1) == signer_int(slot_of or name))
+    i = next(j for j, p in enumerate(preds) if p[1] == signer_int(slot_of or name))
     frames = [[1, 3, b"", [80000, 0], 0, check_data(preds, i)], frame2]
     raw, _ = sign_proof_tx(ACCT, nonce_of(ACCT), frames, bytes.fromhex(DEVICES[name][0]), fees(), msg)
     return send_raw(raw)
@@ -121,18 +136,18 @@ def check(label, cond, detail=""):
 def main():
     first = start()
     try:
-        check("first state root in slot 0", chain_root(ACCT) == sroot(first))
+        check("first state root in the ERC-7201 slot", chain_root16() == sroot(first))
         check("authorityRoot returns the first root and SLOTS16", authority_root() == sroot(first) + SLOTS16)
-        cur = [signer_int(MANAGER)] + [0] * 9 + [signer_int(SPENDER) | NO_MANAGE] + [0] * 5
+        cur = [auth(MANAGER)] + [EMPTY] * 9 + [auth(SPENDER, NO_MANAGE)] + [EMPTY] * 5
         r = send(first, MANAGER, sender_frame(ACCT, set_data(cur)))
         logs = r.get("receipt", {}).get("logs", [])
-        check("manager adds a NO_MANAGE spender in slot 10", r["ok"] and chain_root(ACCT) == sroot(cur), r.get("error", r["stage"]))
-        check("AuthoritySet log holds the new set", any(l["topics"] == [TOPIC] and bytes.fromhex(l["data"][2:]) == b"".join(w32(p) for p in cur) for l in logs))
+        check("manager adds a NO_MANAGE spender in slot 10", r["ok"] and chain_root16() == sroot(cur), r.get("error", r["stage"]))
+        check("AuthoritySet log holds the new set", any(l["topics"] == [TOPIC] and bytes.fromhex(l["data"][2:]) == b"".join(enc(p) for p in cur) for l in logs))
         check("AuthorityStateChanged log holds the new root", any(l["topics"] == [CHANGED, "0x" + sroot(cur).hex()] and l["data"] == "0x" for l in logs))
         check("authorityRoot returns the new root and SLOTS16", authority_root() == sroot(cur) + SLOTS16)
         r = send(cur, MANAGER, sender_frame(ACCT, set_data(cur)))
         logs = r.get("receipt", {}).get("logs", [])
-        check("republishing the same set keeps the root", r["ok"] and chain_root(ACCT) == sroot(cur), r.get("error", r["stage"]))
+        check("republishing the same set keeps the root", r["ok"] and chain_root16() == sroot(cur), r.get("error", r["stage"]))
         check("republish emits AuthoritySet", any(l["topics"] == [TOPIC] for l in logs))
         check("republish emits no AuthorityStateChanged", not any(l["topics"][:1] == [CHANGED] for l in logs))
         bob0 = balance(BOB)
@@ -142,7 +157,7 @@ def main():
         check("a claim of the spender over another msg is refused", not r["ok"] and r["stage"] == "mempool", r.get("error", r["stage"]))
         r = send(cur, MANAGER, sender_frame(BOB, value=1), slot_of=SPENDER)
         check("slot 10 refuses a claim of the manager key", not r["ok"] and r["stage"] == "mempool", r.get("error", r["stage"]))
-        lockout = [0] * 10 + [signer_int(SPENDER) | NO_MANAGE] + [0] * 5
+        lockout = [EMPTY] * 10 + [auth(SPENDER, NO_MANAGE)] + [EMPTY] * 5
         r = send(cur, SPENDER, sender_frame(ACCT, set_data(lockout)))
         check("NO_MANAGE key cannot call setAuthorities", not r["ok"] and r["stage"] == "mempool", r.get("error", r["stage"]))
         r = send(cur, SPENDER, sender_frame(b"", set_data(lockout)))
@@ -151,16 +166,16 @@ def main():
         raw, _ = sign_proof_tx(ACCT, nonce_of(ACCT), frames, bytes.fromhex(DEVICES[SPENDER][0]), fees())
         r = send_raw(raw)
         check("NO_MANAGE key cannot hide the call behind a transfer", not r["ok"] and r["stage"] == "mempool", r.get("error", r["stage"]))
-        check("root unchanged after the refused calls", chain_root(ACCT) == sroot(cur))
+        check("root unchanged after the refused calls", chain_root16() == sroot(cur))
         r = send(cur, MANAGER, sender_frame(ACCT, set_data(lockout)))
-        check("setAuthorities refuses a set with no manager", chain_root(ACCT) == sroot(cur), r.get("error", r["stage"]))
-        r = send(cur, MANAGER, sender_frame(ACCT, set_data([NO_MANAGE] + [0] * 15)))
-        check("setAuthorities refuses NO_MANAGE alone, 2**160", chain_root(ACCT) == sroot(cur), r.get("error", r["stage"]))
-        r = send(cur, MANAGER, sender_frame(ACCT, set_data([1 << 161] + [0] * 9 + [cur[10]] + [0] * 5)))
-        check("setAuthorities refuses a word of 2**161", chain_root(ACCT) == sroot(cur), r.get("error", r["stage"]))
-        nxt = [signer_int(MANAGER)] + [0] * 15
+        check("setAuthorities refuses a set with no manager", chain_root16() == sroot(cur), r.get("error", r["stage"]))
+        r = send(cur, MANAGER, sender_frame(ACCT, set_data([auth(MANAGER), (0, 0, NO_MANAGE)] + [EMPTY] * 14)))
+        check("setAuthorities refuses an empty verifier with NO_MANAGE", chain_root16() == sroot(cur), r.get("error", r["stage"]))
+        r = send(cur, MANAGER, sender_frame(ACCT, set_data([(SECP, signer_int(MANAGER), 2)] + [EMPTY] * 9 + [cur[10]] + [EMPTY] * 5)))
+        check("setAuthorities refuses flags 2", chain_root16() == sroot(cur), r.get("error", r["stage"]))
+        nxt = [auth(MANAGER)] + [EMPTY] * 15
         r = send(cur, MANAGER, sender_frame(ACCT, set_data(nxt)))
-        check("manager revokes the NO_MANAGE key", r["ok"] and chain_root(ACCT) == sroot(nxt), r.get("error", r["stage"]))
+        check("manager revokes the NO_MANAGE key", r["ok"] and chain_root16() == sroot(nxt), r.get("error", r["stage"]))
     finally:
         if not os.environ.get("KEEP"):
             subprocess.run(["docker", "rm", "-f", NAME], capture_output=True)

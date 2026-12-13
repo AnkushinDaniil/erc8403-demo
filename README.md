@@ -62,7 +62,7 @@ The nodes listen on `127.0.0.1:8621` (home chain) and `127.0.0.1:8612` (chain tw
 
 ## SLOTS16 with NO_MANAGE
 
-`slots16/Account.yul` implements the `SLOTS16` scheme of the current ERC text: 16 slots, `validate` with the `NO_MANAGE` frame loop, and `setAuthorities` that refuses a set with no authority that may manage it. It follows EIP-8141 after [EIPs#12714](https://github.com/ethereum/EIPs/pull/12714): the transaction has no signature list, a proof frame carries the signature, and `validate` checks it with `HASCLAIM(verifier, signer, TXPARAM(0x08))` for the secp256k1 or the P-256 verifier. `slots16/test.py` starts one node, gives the account a manager key, adds a `NO_MANAGE` key in slot 10, and checks:
+`slots16/Account.yul` implements the `SLOTS16` scheme of the proposed ERC text: 16 slots, each an `Authority` of `verifier`, 32-byte `key` and `flags`, the root at the ERC-7201 slot of `erc8403.slots16`, `validate` with the `NO_MANAGE` frame loop, and `setAuthorities` that refuses a set with no authority that may manage it. It follows EIP-8141 after [EIPs#12714](https://github.com/ethereum/EIPs/pull/12714): the transaction has no signature list, a proof frame carries the signature, and `validate` checks it with `HASCLAIM(verifier, key, TXPARAM(0x08))` with the verifier from the leaf. `slots16/test.py` starts one node, gives the account a manager key, adds a `NO_MANAGE` key in slot 10, and checks:
 
 - the `NO_MANAGE` key pays bob
 - the node refuses a claim of that key over another `msg`, and a claim of the manager key with the proof for slot 10
